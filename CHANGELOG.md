@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `hydraulic_engine.timeseries` extracts one or more EPANET BIN / SWMM OUT
-  variable series for given objects (INP units on WS), without loading full
-  network frames.
+- `hydraulic_engine.timeseries` for on-demand BIN/OUT slices and
+  `hydraulic_engine.results_cache` for bulk float32 matrices used by Hengine’s
+  Redis results cache (repeated reads of the same simulation output).
 
 ## [0.13.1] - 2026-11-12
 
