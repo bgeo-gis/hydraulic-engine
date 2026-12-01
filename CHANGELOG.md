@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `hydraulic_engine.timeseries` for on-demand BIN/OUT slices and
-  `hydraulic_engine.results_cache` for bulk float32 matrices used by Hengine’s
-  Redis results cache (repeated reads of the same simulation output).
+- `hydraulic_engine.results` to read SWMM OUT and EPANET BIN as time × object
+  matrices (`read_swmm_matrices`, `read_epanet_matrices`) or single columns
+  (`read_swmm_series`, `read_epanet_series`). SWMM uses native OUT names and
+  units; EPANET hydraulics are converted to INP file units. Omit `kinds` /
+  `variables` to read the full OUT catalog in one `to_numpy` pass; pass filters
+  for selective slim reads.
 
 ## [0.13.1] - 2026-11-12
 
