@@ -11,7 +11,7 @@ from importlib.metadata import PackageNotFoundError, version
 try:
     __version__ = version("hydraulic-engine")
 except PackageNotFoundError:
-    __version__ = "0.14.0"
+    __version__ = "0.14.1"
 
 __author__ = "BGEO"
 __email__ = "info@bgeo.es"
