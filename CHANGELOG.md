@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `read_swmm_matrices` works with real `SwmmOutput.index` (`DatetimeIndex`) and with slim
+  `get_part` frames that use two-level MultiIndex columns or plain object-label columns.
+
 ## [0.14.0] - 2026-12-01
 
 ### Added

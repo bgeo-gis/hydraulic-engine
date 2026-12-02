@@ -27,10 +27,12 @@ class _FakeInpHandler:
 class _FakeSwmmOutput:
     def __init__(self) -> None:
         self.start_date = datetime(2024, 1, 1, 0, 0, tzinfo=timezone.utc)
-        self.index = [
-            self.start_date,
-            self.start_date.replace(minute=5),
-        ]
+        self.index = pd.DatetimeIndex(
+            [
+                self.start_date,
+                self.start_date.replace(minute=5),
+            ]
+        )
         self.labels = {
             "subcatchment": ["S1"],
             "node": ["N1"],
@@ -69,9 +71,11 @@ class _FakeSwmmOutput:
         var_names = [variable] if isinstance(variable, str) else list(variable or [])
         if "node" in kinds and "depth" in var_names and label is None:
             depth = pd.Series([0.1, 0.2], index=self.index)
-            frame = pd.DataFrame({("node", "N1", "depth"): depth}, index=self.index)
-            frame.columns = pd.MultiIndex.from_tuples(frame.columns)
+            frame = pd.DataFrame({("N1", "depth"): depth}, index=self.index)
+            frame.columns = pd.MultiIndex.from_tuples(frame.columns, names=["label", "variable"])
             return frame
+        if kind == "node" and label is None and variable == "depth" and slim:
+            return pd.DataFrame({"N1": [0.1, 0.2]}, index=self.index)
         return pd.DataFrame()
 
 
@@ -88,6 +92,20 @@ def test_swmm_full_catalog_includes_subcatchment():
 def test_swmm_kind_filter_excludes_subcatchment():
     tables = read_swmm_matrices(_FakeSwmmOutput(), kinds=["node"])
     assert all(b.kind == "node" for b in tables.blocks)
+
+
+def test_swmm_slim_two_level_multiindex():
+    tables = read_swmm_matrices(_FakeSwmmOutput(), kinds=["node"], variables=["depth"])
+    block = tables.blocks[0]
+    assert block.kind == "node"
+    assert block.variable == "depth"
+    assert block.object_ids == ("N1",)
+
+
+def test_swmm_slim_plain_columns():
+    out = _FakeSwmmOutput()
+    tables = read_swmm_matrices(out, kinds=["node"], variables=["depth"])
+    assert tables.times == tuple(out.index)
 
 
 def test_swmm_series_matches_matrix_column():
