@@ -121,8 +121,10 @@ def _swmm_resolve_object_id(
 
 
 def _swmm_times(results: Any) -> tuple[Any, ...]:
-    index = getattr(results, "index", None) or []
-    if not len(index):
+    index = getattr(results, "index", None)
+    if index is None:
+        raise SimulationError("No time steps in SWMM OUT")
+    if len(index) == 0:
         raise SimulationError("No time steps in SWMM OUT")
     return tuple(index)
 
@@ -165,6 +167,28 @@ def _blocks_from_swmm_array(
     return blocks
 
 
+def _add_swmm_block(
+    blocks: list[VariableBlock],
+    *,
+    kind: str,
+    variable: str,
+    present: list[str],
+    columns: list[np.ndarray],
+    dtype: np.dtype | type | None,
+) -> None:
+    if not columns:
+        return
+    matrix = np.column_stack(columns)
+    blocks.append(
+        VariableBlock(
+            kind=kind,
+            variable=variable,
+            object_ids=tuple(present),
+            values=_apply_dtype(matrix, dtype),
+        )
+    )
+
+
 def _blocks_from_swmm_frame(
     part: pd.DataFrame | pd.Series,
     results: Any,
@@ -178,35 +202,97 @@ def _blocks_from_swmm_frame(
         return []
 
     blocks: list[VariableBlock] = []
-    if not isinstance(part.columns, pd.MultiIndex):
-        return blocks
+    cols = part.columns
 
-    for kind in kinds:
-        catalog_vars = list(results.variables.get(kind) or [])
-        var_list = list(variables) if variables is not None else catalog_vars
-        labels = list(results.labels.get(kind) or [])
-        for variable in var_list:
-            if variable not in catalog_vars:
-                continue
-            columns: list[np.ndarray] = []
-            present: list[str] = []
-            for label in labels:
-                key = (kind, label, variable)
-                if key not in part.columns:
-                    continue
-                present.append(label)
-                columns.append(part[key].to_numpy())
-            if not columns:
-                continue
-            matrix = np.column_stack(columns)
-            blocks.append(
-                VariableBlock(
+    if isinstance(cols, pd.MultiIndex):
+        if cols.nlevels == 3:
+            for kind in kinds:
+                catalog_vars = list(results.variables.get(kind) or [])
+                var_list = list(variables) if variables is not None else catalog_vars
+                labels = list(results.labels.get(kind) or [])
+                for variable in var_list:
+                    if variable not in catalog_vars:
+                        continue
+                    columns: list[np.ndarray] = []
+                    present: list[str] = []
+                    for label in labels:
+                        key = (kind, label, variable)
+                        if key not in part.columns:
+                            continue
+                        present.append(label)
+                        columns.append(part[key].to_numpy())
+                    _add_swmm_block(
+                        blocks,
+                        kind=kind,
+                        variable=variable,
+                        present=present,
+                        columns=columns,
+                        dtype=dtype,
+                    )
+            return blocks
+
+        if cols.nlevels == 2:
+            by_kind_var: dict[tuple[str, str], dict[str, np.ndarray]] = {}
+            for col in cols:
+                label, variable = col[0], col[1]
+                for kind in kinds:
+                    labels = results.labels.get(kind) or []
+                    if label in labels:
+                        catalog_vars = results.variables.get(kind) or []
+                        if variables is not None and variable not in variables:
+                            continue
+                        if variable in catalog_vars:
+                            by_kind_var.setdefault((kind, variable), {})[str(label)] = part[col].to_numpy()
+                            break
+            for (kind, variable), label_map in sorted(by_kind_var.items()):
+                label_order = [lbl for lbl in results.labels.get(kind, []) if lbl in label_map]
+                if not label_order:
+                    label_order = sorted(label_map.keys())
+                _add_swmm_block(
+                    blocks,
                     kind=kind,
                     variable=variable,
-                    object_ids=tuple(present),
-                    values=_apply_dtype(matrix, dtype),
+                    present=label_order,
+                    columns=[label_map[lbl] for lbl in label_order],
+                    dtype=dtype,
                 )
-            )
+            return blocks
+
+    # Plain column index (slim get_part with a single kind and variable).
+    var_list = list(variables) if variables is not None else []
+    for kind in kinds:
+        catalog_vars = list(results.variables.get(kind) or [])
+        labels = list(results.labels.get(kind) or [])
+        if var_list:
+            for variable in var_list:
+                if variable not in catalog_vars:
+                    continue
+                present = [str(c) for c in cols if str(c) in labels]
+                if not present:
+                    present = [str(c) for c in cols]
+                columns = [part[c].to_numpy() for c in present]
+                _add_swmm_block(
+                    blocks,
+                    kind=kind,
+                    variable=variable,
+                    present=present,
+                    columns=columns,
+                    dtype=dtype,
+                )
+        else:
+            for variable in catalog_vars:
+                present = [lbl for lbl in labels if lbl in part.columns]
+                if not present:
+                    continue
+                columns = [part[lbl].to_numpy() for lbl in present]
+                _add_swmm_block(
+                    blocks,
+                    kind=kind,
+                    variable=variable,
+                    present=present,
+                    columns=columns,
+                    dtype=dtype,
+                )
     return blocks
 
 
