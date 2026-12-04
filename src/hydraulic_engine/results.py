@@ -37,6 +37,10 @@ EPANET_LINK_SI: dict[str, HydParam] = {
 _SWMM_KINDS = frozenset(OBJECTS.LIST_)
 _EPANET_KINDS = frozenset(("node", "link"))
 
+# Slim reads seek once per value. A wide selection is faster as one sequential pass.
+_FULL_READ_MIN_COLUMNS = 4096
+_FULL_READ_MIN_FRACTION = 0.02
+
 
 @dataclass(frozen=True)
 class VariableBlock:
@@ -296,6 +300,43 @@ def _blocks_from_swmm_frame(
     return blocks
 
 
+def _selected_swmm_column_count(
+    results: Any,
+    kinds: Sequence[str],
+    variables: Sequence[str] | None,
+) -> int:
+    labels = getattr(results, "labels", None) or {}
+    catalog = getattr(results, "variables", None) or {}
+    total = 0
+    for kind in kinds:
+        kind_labels = list(labels.get(kind) or [])
+        kind_vars = list(catalog.get(kind) or [])
+        if variables is None:
+            chosen = kind_vars
+        else:
+            chosen = [name for name in kind_vars if name in variables]
+        total += len(kind_labels) * len(chosen)
+    return total
+
+
+def _prefer_swmm_full_read(
+    results: Any,
+    kinds: Sequence[str] | None,
+    variables: Sequence[str] | None,
+    kind_list: Sequence[str],
+) -> bool:
+    """True when a sequential ``to_numpy`` read beats per-value slim seeks."""
+    if kinds is None and variables is None:
+        return True
+    selected = _selected_swmm_column_count(results, kind_list, variables)
+    if selected >= _FULL_READ_MIN_COLUMNS:
+        return True
+    number_columns = getattr(results, "number_columns", None)
+    if isinstance(number_columns, int) and number_columns > 0:
+        return selected / number_columns >= _FULL_READ_MIN_FRACTION
+    return False
+
+
 def read_swmm_matrices(
     results: Any,
     *,
@@ -306,15 +347,16 @@ def read_swmm_matrices(
     """
     Extract time × object matrices from a loaded swmm_api ``SwmmOutput``.
 
-    When ``kinds`` and ``variables`` are both omitted, the OUT file is read once
-    via ``to_numpy``. Otherwise columns are read selectively with ``slim=True``.
+    A full catalog, or a wide filter (thousands of columns, or a few percent of
+    the file), is read once via ``to_numpy``. A small slice still uses
+    ``get_part(slim=True)``.
     """
     kind_list = _normalize_swmm_kinds(kinds)
     times = _swmm_times(results)
 
-    if kinds is None and variables is None:
+    if _prefer_swmm_full_read(results, kinds, variables, kind_list):
         arr = results.to_numpy(ignore_filesize=True)
-        blocks = _blocks_from_swmm_array(arr, results, kind_list, None, dtype)
+        blocks = _blocks_from_swmm_array(arr, results, kind_list, variables, dtype)
     else:
         kwargs: dict[str, Any] = {"slim": True, "show_progress": False}
         if kinds is not None:

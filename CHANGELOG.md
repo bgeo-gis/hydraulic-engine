@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `read_swmm_matrices` reads a wide filter (at least 4096 columns, or 2% of the
+  OUT) in one `to_numpy` pass. A small slice still uses `get_part(slim=True)`.
+
 ## [0.14.1] - 2026-12-02
 
 ### Fixed

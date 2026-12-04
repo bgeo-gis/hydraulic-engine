@@ -48,8 +48,11 @@ class _FakeSwmmOutput:
             "system": ["runoff"],
         }
         self._data = None
+        self.to_numpy_calls = 0
+        self.get_part_calls = 0
 
     def to_numpy(self, ignore_filesize=False, **kwargs):
+        self.to_numpy_calls += 1
         dtype = np.dtype(
             [
                 ("datetime", "f8"),
@@ -60,6 +63,7 @@ class _FakeSwmmOutput:
         return np.array([(0.0, 0.1, 1.0), (1.0, 0.2, 2.0)], dtype=dtype)
 
     def get_part(self, kind=None, label=None, variable=None, slim=False, show_progress=False, **kwargs):
+        self.get_part_calls += 1
         if kind == "node" and label == "N1" and variable == "depth":
             return pd.Series([0.1, 0.2], index=self.index)
         kinds = [kind] if isinstance(kind, str) else list(kind or [])
@@ -95,11 +99,47 @@ def test_swmm_kind_filter_excludes_subcatchment():
 
 
 def test_swmm_slim_two_level_multiindex():
-    tables = read_swmm_matrices(_FakeSwmmOutput(), kinds=["node"], variables=["depth"])
+    out = _FakeSwmmOutput()
+    tables = read_swmm_matrices(out, kinds=["node"], variables=["depth"])
     block = tables.blocks[0]
     assert block.kind == "node"
     assert block.variable == "depth"
     assert block.object_ids == ("N1",)
+    assert out.get_part_calls == 1
+    assert out.to_numpy_calls == 0
+
+
+def test_swmm_wide_filter_uses_full_read():
+    out = _FakeSwmmOutput()
+    out.labels = {**out.labels, "node": [f"N{i}" for i in range(5000)]}
+    out.number_columns = 5000
+
+    def to_numpy(ignore_filesize=False, **kwargs):
+        out.to_numpy_calls += 1
+        dtype = np.dtype([("datetime", "f8"), ("node;N0;depth", "f4")])
+        return np.array([(0.0, 0.1), (1.0, 0.2)], dtype=dtype)
+
+    out.to_numpy = to_numpy
+    tables = read_swmm_matrices(out, kinds=["node"], variables=["depth"])
+    assert out.to_numpy_calls == 1
+    assert out.get_part_calls == 0
+    assert tables.blocks[0].object_ids == ("N0",)
+
+
+def test_swmm_fraction_filter_uses_full_read():
+    out = _FakeSwmmOutput()
+    out.labels = {**out.labels, "node": [f"N{i}" for i in range(100)]}
+    out.number_columns = 1000
+
+    def to_numpy(ignore_filesize=False, **kwargs):
+        out.to_numpy_calls += 1
+        dtype = np.dtype([("datetime", "f8"), ("node;N0;depth", "f4")])
+        return np.array([(0.0, 0.1), (1.0, 0.2)], dtype=dtype)
+
+    out.to_numpy = to_numpy
+    read_swmm_matrices(out, kinds=["node"], variables=["depth"])
+    assert out.to_numpy_calls == 1
+    assert out.get_part_calls == 0
 
 
 def test_swmm_slim_plain_columns():
